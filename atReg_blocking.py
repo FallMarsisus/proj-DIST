@@ -9,59 +9,66 @@ from simpy_ds.blocking import Network, Process
 
 
 N_READERS = 4 
+WRITER=N_READERS
 sn = (N_READERS+1) * [0]
-reg_i = N_READERS * [0]
+reg = N_READERS * [0]
+n_ack = (N_READERS+1) * [0]
+max_sn = N_READERS * [-1]
+recent_v = N_READERS * [-1]
 
+def schedule(env: simpy.Environment, delay: float, action) -> None:
+    timer = env.timeout(delay)
+    timer.callbacks.append(lambda _event: action())
 
+def r_write(process : Process, value):
+    sn[WRITER] += 1;
+    yield process.broadcast((value,sn[WRITER]),tag = "write")
 
-def r_write(process: Process, value):
-    sn[N_READERS] +=1
-    yield process.broadcast((value,sn[N_READERS]), tag="write")
-    n_ack = 0
-    while n_ack < N_READERS/2:
-        message = yield process.recv(lambda m: m.tag == "ack_write")
-        if message.payload == sn[N_READERS] :
-            n_ack+=1
-    return()
+def r_read(process : Process, index):
+    sn[index]+=1
+    yield process.broadcast(sn[index],tag = "read_req")
 
+def update_w(process : Process):
+    message = yield process.recv()
+    print_message(process.env.now,message)
+    if message.tag == "ack_write" and message.payload == sn[WRITER]:
+        n_ack[WRITER]+=1
+        if(n_ack[WRITER] >= N_READERS / 2):
+            print("End of write")
+            n_ack[WRITER] = 0
 
-def r_read_loop(process: Process, index):
-    while True:
-        message = yield process.recv()
-        if message.tag == "write" :
-            (val,wsn) = message.payload
-            if wsn > sn[index] :
-                reg_i[index] = val
-                sn[index] = wsn
-            process.send(message.src,wsn,tag = "ack_write")
+def update_r(process : Process, index):
+    message = yield process.recv()
+    print_message(process.env.now,message)
+    if message.tag == "write":
+        (v,wsn) = message.payload
+        if wsn > sn[index]:
+            sn[index] = wsn
+            reg[index] = v
+        yield process.send(message.src,wsn,tag = "ack_write")
 
-        if message.tag == "read_req":
-            rsn = message.payload
-            process.send(message.src,(rsn,sn[index],reg_i[index]),tag = "ack_read_req")
+    if message.tag == "read_req":
+        rsn = message.payload
+        process.send(message.src,(rsn,sn[index],reg[index]),tag = "ack_read_req")
 
-def r_read(process: Process, index):
-    sn[index] += 1
-    process.broadcast(sn[index],tag = "read_req")
-    n_ack = 0
-    max_sn = -1
-    most_recent_val = 0
-    while n_ack < (N_READERS-1)/2:
-        message = yield process.recv(lambda m: m.tag == "ack_read_req")
-        (rsn_src,rsn_j,v) = message.payload
-        if rsn_src == sn[index]:
-            if rsn_j > max_sn :
-                max_sn = rsn_j
-                most_recent_val = v
-            n_ack += 1
-    process.broadcast((most_recent_val,max_sn),tag="write")
-    n_ack = 0
-    while n_ack < (N_READERS-1)/2:
-        message = yield process.recv(lambda m: m.tag == "ack_write")
-        if message.payload == max_sn :
-            n_ack += 1
-    print_message(process.env.now,most_recent_val)
-    return(most_recent_val)
+    if message.tag == "ack_read_req":
+        (rsn,rsn_src,v) = message.payload
+        if rsn == sn[index]:
+            if rsn_src > sn[index]:
+                max_sn[index] = rsn_src
+                recent_v[index] = v
+            n_ack[index] += 1
+        if n_ack[index] >= (N_READERS - 1)/2:
+            print(process.env.now,":",index+1,"reads",recent_v[index])
+            n_ack[index] = 0
+            max_sn[index] = -1
+            recent_v[index] = -1
 
+def main_loop(env, network):
+    for _ in range(10):
+        env.process(update_w(Process("wr", network)))
+        for i in range(N_READERS):
+            env.process(update_r(Process("r"+ str(i + 1), network),i))
 
 def print_message(now: float, message: Message) -> None:
     print(
@@ -77,18 +84,14 @@ def main():
     nod = ["wr", "r1", "r2", "r3", "r4"]
     network = Network(env, nodes=nod, delay=1.0)
 
-    env.process(r_write(Process("wr", network), 1))
+    schedule(env, 1.0, lambda: env.process(r_write(Process("wr",network),1)))
+    schedule(env, 2.0, lambda: env.process(r_read(Process("r1",network),0)))
+    schedule(env, 3.0, lambda: env.process(r_write(Process("wr",network),42)))
+    schedule(env, 4.0, lambda: env.process(r_read(Process("r4",network),3)))
 
-    env.process(r_read(Process("r1", network),0))
+    main_loop(env, network)
 
-    env.process(r_write(Process("wr", network), 42))
 
-    env.process(r_read(Process("r4", network),3))
-
-    env.process(r_write(Process("wr", network), 67))
-    env.process(r_read(Process("r2", network),1))
-    env.process(r_read(Process("r2", network),1))
-    env.process(r_read(Process("r2", network),1))
     env.run()
 
 main()
