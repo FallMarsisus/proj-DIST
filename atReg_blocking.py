@@ -54,7 +54,7 @@ def update_r(process : Process, index):
     if message.tag == "ack_read_req":
         (rsn,rsn_src,v) = message.payload
         if rsn == sn[index]:
-            if rsn_src > sn[index]:
+            if rsn_src >= sn[index]:
                 max_sn[index] = rsn_src
                 recent_v[index] = v
             n_ack[index] += 1
@@ -65,7 +65,7 @@ def update_r(process : Process, index):
             recent_v[index] = -1
 
 def main_loop(env, network):
-    for _ in range(10):
+    for _ in range(100):
         env.process(update_w(Process("wr", network)))
         for i in range(N_READERS):
             env.process(update_r(Process("r"+ str(i + 1), network),i))
