@@ -53,6 +53,13 @@ def r_read(process: Process, index):
                 max_sn = rsn_j
                 most_recent_val = v
             n_ack += 1
+    process.broadcast((most_recent_val,max_sn),tag="write")
+    n_ack = 0
+    while n_ack < (N_READERS-1)/2:
+        message = yield process.recv(lambda m: m.tag == "ack_write")
+        if message.payload == max_sn :
+            n_ack += 1
+    print_message(process.env.now,most_recent_val)
     return(most_recent_val)
 
 
@@ -72,16 +79,16 @@ def main():
 
     env.process(r_write(Process("wr", network), 1))
 
-    env.process(r_read(Process("r1", network)))
+    env.process(r_read(Process("r1", network),0))
 
     env.process(r_write(Process("wr", network), 42))
 
-    env.process(r_read(Process("r4", network)))
+    env.process(r_read(Process("r4", network),3))
 
     env.process(r_write(Process("wr", network), 67))
-    env.process(r_read(Process("r2", network)))
-    env.process(r_read(Process("r2", network)))
-    env.process(r_read(Process("r2", network)))
+    env.process(r_read(Process("r2", network),1))
+    env.process(r_read(Process("r2", network),1))
+    env.process(r_read(Process("r2", network),1))
     env.run()
 
 main()
