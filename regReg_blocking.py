@@ -1,29 +1,81 @@
-import pathlib
-import sys
-
 import simpy
 
 from simpy_ds import Message
-
 from simpy_ds.blocking import Network, Process
 
 
-N_READERS = 4 
-sn = (N_READERS+1) * [0]
+N_READERS = 4
+WRITER = N_READERS
+sn = (N_READERS + 1) * [0]
+rsn = (N_READERS + 1) * [0]
 reg_i = N_READERS * [0]
+n_ack = (N_READERS + 1) * [-1]
+max_sn = N_READERS * [-1]
+recent_v = N_READERS * [-1]
 
+
+def schedule(env: simpy.Environment, delay: float, action) -> None:
+    timer = env.timeout(delay)
+    timer.callbacks.append(lambda _event: action())
 
 
 def r_write(process: Process, value):
-    sn[N_READERS] +=1
-    yield process.broadcast("wr", ["r1", "r2", "r3", "r4"], value, tag="write")
-    n_ack = 0
+    sn[WRITER] += 1
+    n_ack[WRITER] = 0
+    yield process.broadcast((value, sn[WRITER]), tag="write")
 
 
-def r_read(process: Process):
-    val = yield process.recv(); 
-    print_message(process.env.now, val)
-    return val.payload;
+def r_read(process: Process, index):
+    rsn[index] += 1
+    n_ack[index] = 0
+    max_sn[index] = sn[index]
+    recent_v[index] = reg_i[index]
+    yield process.broadcast(rsn[index], tag="read_req")
+
+
+def update_w(process: Process):
+    while True:
+        message = yield process.recv()
+        print_message(process.env.now, message)
+        if message.tag == "ack_write" and message.payload == sn[WRITER] and n_ack[WRITER] >= 0:
+            n_ack[WRITER] += 1
+            if n_ack[WRITER] >= N_READERS / 2:
+                print("End of write")
+                n_ack[WRITER] = -1
+
+
+def update_r(process: Process, index):
+    while True:
+        message = yield process.recv()
+        print_message(process.env.now, message)
+        if message.tag == "write":
+            (v, wsn) = message.payload
+            if wsn > sn[index]:
+                sn[index] = wsn
+                reg_i[index] = v
+            yield process.send(message.src, wsn, tag="ack_write")
+
+        if message.tag == "read_req":
+            req_id = message.payload
+            yield process.send(message.src, (req_id, sn[index], reg_i[index]), tag="ack_read_req")
+
+        if message.tag == "ack_read_req":
+            (req_id, rsn_src, v) = message.payload
+            if req_id == rsn[index] and n_ack[index] >= 0:
+                if rsn_src > max_sn[index]:
+                    max_sn[index] = rsn_src
+                    recent_v[index] = v
+                n_ack[index] += 1
+                if n_ack[index] >= (N_READERS - 1) / 2:
+                    print(process.env.now, ":", index + 1, "reads", recent_v[index])
+                    n_ack[index] = -1
+
+
+def main_loop(env, wr_proc, r_procs):
+    env.process(update_w(wr_proc))
+    for i in range(N_READERS):
+        env.process(update_r(r_procs[i], i))
+
 
 def print_message(now: float, message: Message) -> None:
     print(
@@ -33,25 +85,23 @@ def print_message(now: float, message: Message) -> None:
     )
 
 
-
 def main():
     env = simpy.Environment()
     nod = ["wr", "r1", "r2", "r3", "r4"]
     network = Network(env, nodes=nod, delay=1.0)
+    wr_proc = Process("wr", network)
+    r_procs = [Process("r" + str(i + 1), network) for i in range(N_READERS)]
 
-    env.process(r_write(Process("wr", network), 1))
+    schedule(env, 1.0, lambda: env.process(r_write(wr_proc, 1)))
+    schedule(env, 2.0, lambda: env.process(r_read(r_procs[0], 0)))
+    schedule(env, 3.0, lambda: env.process(r_write(wr_proc, 42)))
+    schedule(env, 4.0, lambda: env.process(r_read(r_procs[3], 3)))
+    schedule(env, 5.0, lambda: env.process(r_write(wr_proc, 67)))
+    schedule(env, 6.0, lambda: env.process(r_read(r_procs[1], 1)))
 
-    env.process(r_read(Process("r1", network)))
+    main_loop(env, wr_proc, r_procs)
 
-    env.process(r_write(Process("wr", network), 42))
-
-    env.process(r_read(Process("r4", network)))
-
-    env.process(r_write(Process("wr", network), 67))
-    env.process(r_read(Process("r2", network)))
-    env.process(r_read(Process("r2", network)))
-    env.process(r_read(Process("r2", network)))
     env.run()
 
-main()
 
+main()
