@@ -3,15 +3,21 @@ import simpy
 from simpy_ds import Message
 from simpy_ds.blocking import Network, Process
 
+from simpy_ds.trace import OutputTrace, load_trace_from_command_line
+from simpy_ds.schedule import load_delay_schedule
+
+
 
 N_READERS = 4
 WRITER = N_READERS
 sn = (N_READERS + 1) * [0]
 rsn = (N_READERS + 1) * [0]
 reg_i = N_READERS * [0]
-n_ack = (N_READERS + 1) * [-1]
+n_ack = (N_READERS) * [-1]
+ack_write_count = {} # variable pour le suivi de qui write quand pour éviter de perdre des write en chemin
 max_sn = N_READERS * [-1]
 recent_v = N_READERS * [-1]
+
 
 
 def schedule(env: simpy.Environment, delay: float, action) -> None:
@@ -21,8 +27,9 @@ def schedule(env: simpy.Environment, delay: float, action) -> None:
 
 def r_write(process: Process, value):
     sn[WRITER] += 1
-    n_ack[WRITER] = 0
-    yield process.broadcast((value, sn[WRITER]), tag="write")
+    wsn = sn[WRITER]
+    ack_write_count[wsn] = 0
+    yield process.broadcast((value, wsn), tag="write")
 
 
 def r_read(process: Process, index):
@@ -37,11 +44,14 @@ def update_w(process: Process):
     while True:
         message = yield process.recv()
         print_message(process.env.now, message)
-        if message.tag == "ack_write" and message.payload == sn[WRITER] and n_ack[WRITER] >= 0:
-            n_ack[WRITER] += 1
-            if n_ack[WRITER] >= N_READERS / 2:
-                print("End of write")
-                n_ack[WRITER] = -1
+        if message.tag == "ack_write":
+            wsn = message.payload
+            if ack_write_count.get(wsn, -1) >= 0:
+                ack_write_count[wsn] += 1
+                if ack_write_count[wsn] >= N_READERS / 2:
+                    print("End of write")
+                    output.record(process.pid, "WRITE end")
+                    ack_write_count[wsn] = -1
 
 
 def update_r(process: Process, index):
@@ -68,7 +78,23 @@ def update_r(process: Process, index):
                 n_ack[index] += 1
                 if n_ack[index] >= (N_READERS - 1) / 2:
                     print(process.env.now, ":", index + 1, "reads", recent_v[index])
+                    output.record("r" + str(index), "READ end", recent_v[index])
+
                     n_ack[index] = -1
+
+
+def run_trace(env, pid, idx, proc, trace, output: OutputTrace):
+    for delay, operation, value in trace:
+        yield env.timeout(delay) # sinon va savoir pk ca trouve 
+
+        if operation == "WRITE":
+            output.record(pid, "WRITE call", value)
+            env.process(r_write(proc, int(value)))
+            
+
+        elif operation == "READ":
+            output.record(pid, "READ call")
+            env.process(r_read(proc, idx))
 
 
 def main_loop(env, wr_proc, r_procs):
@@ -86,22 +112,29 @@ def print_message(now: float, message: Message) -> None:
 
 
 def main():
+    global output
+    traces, output_path = load_trace_from_command_line("regreg_b_output.trace", "input.trace")
+    
+
     env = simpy.Environment()
     nod = ["wr", "r1", "r2", "r3", "r4"]
     network = Network(env, nodes=nod, delay=1.0)
     wr_proc = Process("wr", network)
     r_procs = [Process("r" + str(i + 1), network) for i in range(N_READERS)]
+    output = OutputTrace(env)
 
-    schedule(env, 1.0, lambda: env.process(r_write(wr_proc, 1)))
-    schedule(env, 2.0, lambda: env.process(r_read(r_procs[0], 0)))
-    schedule(env, 3.0, lambda: env.process(r_write(wr_proc, 42)))
-    schedule(env, 4.0, lambda: env.process(r_read(r_procs[3], 3)))
-    schedule(env, 5.0, lambda: env.process(r_write(wr_proc, 67)))
-    schedule(env, 6.0, lambda: env.process(r_read(r_procs[1], 1)))
 
+    for pid, trace in traces.items():
+        idx = WRITER if pid == "wr" else int(pid[1:]) - 1
+        proc = wr_proc if pid == "wr" else r_procs[idx]
+        env.process(run_trace(env, pid, idx, proc, trace, output))
+    
+    
     main_loop(env, wr_proc, r_procs)
 
     env.run()
+
+    output.write_to(output_path)
 
 
 main()

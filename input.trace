@@ -1,0 +1,9 @@
+[wr]
+1.0 WRITE 1
+2.0 WRITE 42
+
+[r1]
+2.0 READ
+
+[r4]
+4.0 READ
