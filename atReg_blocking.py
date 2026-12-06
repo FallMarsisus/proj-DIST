@@ -126,7 +126,11 @@ def main():
 
     env = simpy.Environment()
     nod = ["wr", "r1", "r2", "r3", "r4"]
-    network = Network(env, nodes=nod, delay=1.0)
+    network = Network(
+        env,
+        nodes=nod,
+        delay=lambda m: 10.0 if m.src == "wr" and m.dst != "r4" else 1.0,
+    )
     wr_proc = Process("wr", network)
     r_procs = [Process("r" + str(i + 1), network) for i in range(N_READERS)]
     output = OutputTrace(env)

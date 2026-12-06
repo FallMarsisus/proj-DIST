@@ -78,14 +78,14 @@ def update_r(process: Process, index):
                 n_ack[index] += 1
                 if n_ack[index] >= (N_READERS - 1) / 2:
                     print(process.env.now, ":", index + 1, "reads", recent_v[index])
-                    output.record("r" + str(index), "READ end", recent_v[index])
+                    output.record(process.pid, "READ end", recent_v[index])
 
                     n_ack[index] = -1
 
 
 def run_trace(env, pid, idx, proc, trace, output: OutputTrace):
     for delay, operation, value in trace:
-        yield env.timeout(delay) # sinon va savoir pk ca trouve 
+        yield env.timeout(delay) # sinon va savoir pk ca fonctionne pas, ca remplace le schedule
 
         if operation == "WRITE":
             output.record(pid, "WRITE call", value)
@@ -118,7 +118,9 @@ def main():
 
     env = simpy.Environment()
     nod = ["wr", "r1", "r2", "r3", "r4"]
-    network = Network(env, nodes=nod, delay=1.0)
+    network = Network(env, nodes=nod, delay=lambda m: 10.0 if m.src == "wr" and m.dst != "r4" else 1.0,
+
+)
     wr_proc = Process("wr", network)
     r_procs = [Process("r" + str(i + 1), network) for i in range(N_READERS)]
     output = OutputTrace(env)

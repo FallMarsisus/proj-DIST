@@ -1,8 +1,6 @@
-1.0 wr WRITE call "1"
-2.0 r1 READ call
-3.0 wr WRITE call "42"
-3.0 wr WRITE end
-4.0 r4 READ call
-5.0 r0 READ end 1
-5.0 wr WRITE end
-6.0 r3 READ end 42
+0.0 wr WRITE call "42"
+1.5 r4 READ call
+3.5 r4 READ end 42
+6.0 r1 READ call
+8.0 r1 READ end 0
+11.0 wr WRITE end
