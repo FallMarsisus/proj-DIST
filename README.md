@@ -1,4 +1,4 @@
-# DIST - Implementing SWMR Registers_
+# DIST - Implementing SWMR Registers
 _S. LANCELIN, C. MEYNADIER--ANGONIN, H. SCHABANEL_
 
 ## Licence
